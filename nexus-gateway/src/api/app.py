@@ -233,6 +233,11 @@ def create_app(
             if not can_coreside_image_model(free_vram_bytes=free_vram, image_min_vram_gib=img_spec.min_vram_gib):
                 return {"status": "skipped", "reason": "insufficient_free_vram", "free_vram_bytes": free_vram}
             try:
+                img_opts = (
+                    {"lora_path": img_spec.lora_path, "lora_scale": img_spec.lora_scale}
+                    if img_spec.lora_path
+                    else None
+                )
                 worker_mgr.load_model(
                     WorkerLoadRequest(
                         kind="image",
@@ -241,6 +246,7 @@ def create_app(
                         implementation=img_spec.implementation,
                         architecture=img_spec.architecture,
                         keep_other_slot=True,
+                        runtime_options=img_opts,
                     )
                 )
                 return {"status": "ready", "co_resident": True, "worker": worker_mgr.status().to_dict()}
@@ -750,6 +756,11 @@ def create_app(
                             indeterminate=True,
                             message=f"Co-loading {img_spec.id} alongside {lang_spec.id} in VRAM",
                         )
+                        img_opts = (
+                            {"lora_path": img_spec.lora_path, "lora_scale": img_spec.lora_scale}
+                            if img_spec.lora_path
+                            else None
+                        )
                         worker_mgr.load_model(
                             WorkerLoadRequest(
                                 kind="image",
@@ -758,6 +769,7 @@ def create_app(
                                 implementation=img_spec.implementation,
                                 architecture=img_spec.architecture,
                                 keep_other_slot=True,
+                                runtime_options=img_opts,
                             )
                         )
                     saved = _run_image_gen_and_save()
@@ -780,6 +792,11 @@ def create_app(
                         indeterminate=True,
                         message=f"Loading pre-staged {img_spec.id} from local SSD",
                     )
+                    img_opts = (
+                        {"lora_path": img_spec.lora_path, "lora_scale": img_spec.lora_scale}
+                        if img_spec.lora_path
+                        else None
+                    )
                     worker_mgr.load_model(
                         WorkerLoadRequest(
                             kind="image",
@@ -787,6 +804,7 @@ def create_app(
                             model_path=img_spec.model_path,
                             implementation=img_spec.implementation,
                             architecture=img_spec.architecture,
+                            runtime_options=img_opts,
                         )
                     )
                     saved = _run_image_gen_and_save()

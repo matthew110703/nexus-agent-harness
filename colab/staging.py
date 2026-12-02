@@ -132,10 +132,10 @@ def _write_stage_manifest(dest_dir: Path, payload: dict[str, Any]) -> None:
 def _iter_stage_files(source_dir: Path) -> list[Path]:
     files: list[Path] = []
     # If this is a diffusers pipeline directory with complete components,
-    # skip staging redundant monolithic single-file checkpoints in root (e.g. *.safetensors > 2GB in root)
+    # skip staging redundant monolithic single-file checkpoints in root (e.g. flux1-dev.safetensors > 2GB in root)
     has_diffusers_components = (
         (source_dir / "model_index.json").is_file()
-        and (source_dir / "unet").is_dir()
+        and ((source_dir / "unet").is_dir() or (source_dir / "transformer").is_dir())
         and (source_dir / "vae").is_dir()
     )
 
@@ -701,6 +701,21 @@ def stage_selected_models(
                 transport=transport,
                 on_status=on_status,
             )
+        lora_id = getattr(image_candidate, "lora_id", None)
+        lora_source = getattr(image_candidate, "lora_source_path", None)
+        lora_scale = float(getattr(image_candidate, "lora_scale", 0.85))
+        staged_lora_path: Optional[str] = None
+        if lora_id and lora_source:
+            staged_lora_dir = stage_model_directory(
+                Path(lora_source),
+                local_stage_root,
+                model_id=f"lora_{lora_id}",
+                min_free_margin_bytes=min_free_margin_bytes,
+                verify_mode=verify_mode,
+                transport=transport,
+                on_status=on_status,
+            )
+            staged_lora_path = str(staged_lora_dir)
         img_spec = SelectedImageSpec(
             id=image_candidate.id,
             display_name=image_candidate.id,
@@ -710,6 +725,9 @@ def stage_selected_models(
             default_steps=int(image_candidate.default_steps),
             min_vram_gib=float(image_candidate.min_vram_gib),
             size_bytes=int(image_candidate.size_bytes),
+            lora_id=lora_id,
+            lora_path=staged_lora_path,
+            lora_scale=lora_scale,
         )
 
     session_cfg = SessionRuntimeConfig(

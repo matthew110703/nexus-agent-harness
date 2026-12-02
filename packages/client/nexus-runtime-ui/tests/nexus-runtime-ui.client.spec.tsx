@@ -40,6 +40,11 @@ describe('displayName resolver', () => {
     expect(resolveModelDisplayName('Qwen-3-VL-8B-Instruct-heretic')).toBe('Qwen3-VL 8B · Heretic')
     expect(resolveCompactModelName('Qwen-3-VL-8B-Instruct-heretic')).toBe('Qwen3-VL 8B')
     expect(resolveModelDisplayName('custom-id', 'Custom Pretty Name')).toBe('Custom Pretty Name')
+    expect(resolveModelDisplayName('black-forest-labs/FLUX.1-dev')).toBe('FLUX.1 · Dev')
+    expect(resolveModelDisplayName('black-forest-labs/FLUX.2-dev')).toBe('FLUX.2 · Dev')
+    expect(resolveModelDisplayName('mradermacher/Mistral-Small-3.2-24B-Ultra-Uncensored-Heretic-Q4_K_M')).toBe(
+      'Mistral Small 3.2 24B Ultra Q4 K M · Uncensored Heretic',
+    )
   })
 })
 

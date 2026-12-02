@@ -190,6 +190,7 @@ class ModelWorkerState:
                         model_id=model_id,
                         model_path=model_path,
                         architecture=architecture,
+                        runtime_options=runtime_options,
                     )
                 runtime.load(precision=payload.get("precision"))
                 if not runtime.is_ready():

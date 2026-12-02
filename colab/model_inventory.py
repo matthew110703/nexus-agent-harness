@@ -26,8 +26,12 @@ GIB = 1024 ** 3
 SUPPORTED_DIFFUSERS_PIPELINES: dict[str, dict[str, Any]] = {
     "Flux2KleinPipeline": {"implementation": "flux2_klein", "default_steps": 6},
     "Flux2KleinKVPipeline": {"implementation": "flux2_klein", "default_steps": 6},
+    "FluxPipeline": {"implementation": "flux1_dev", "default_steps": 28},
+    "Flux2Pipeline": {"implementation": "flux2_dev", "default_steps": 28},
     "StableDiffusionXLPipeline": {"implementation": "sdxl", "default_steps": 30},
 }
+
+MAX_STANDALONE_LORA_BYTES = 2 * GIB
 
 OPTIONAL_DIFFUSERS_COMPONENTS = frozenset({
     "safety_checker",
@@ -52,7 +56,7 @@ SKIPPED_DIR_NAMES = frozenset({".cache", "__pycache__", ".git", ".ipynb_checkpoi
 @dataclass
 class InventoryCandidate:
     id: str
-    role: Literal["language", "image", "excluded"]
+    role: Literal["language", "image", "lora", "excluded"]
     source_path: str
     implementation: str = ""
     architecture: str = "unknown"
@@ -76,6 +80,9 @@ class InventoryCandidate:
     can_coreside_image: bool = True
     shard_count: int = 1
     layout: str = "single"
+    lora_id: Optional[str] = None
+    lora_source_path: Optional[str] = None
+    lora_scale: float = 0.85
     reason: str = ""
 
     def to_dict(self) -> dict[str, Any]:
@@ -86,6 +93,7 @@ class InventoryCandidate:
 class DriveInventory:
     language_models: list[InventoryCandidate] = field(default_factory=list)
     image_models: list[InventoryCandidate] = field(default_factory=list)
+    lora_adapters: list[InventoryCandidate] = field(default_factory=list)
     excluded_models: list[InventoryCandidate] = field(default_factory=list)
 
 
@@ -196,6 +204,12 @@ def _estimate_min_vram_gib(size_bytes: int, role: str, implementation: str, mode
     size_gib = size_bytes / GIB
     if role == "image":
         if implementation == "flux2_klein" and "9b" in model_id.lower():
+            return 20.0
+        if implementation == "flux1_dev":
+            # 4-bit NF4 + CPU offload fits comfortably on Colab L4 (22.5 GiB); native BF16 on A100-40/80GB.
+            return 14.0
+        if implementation == "flux2_dev":
+            # 4-bit NF4 (32B DiT + 24B Mistral3) + CPU offload fits on Colab L4 (22.5 GiB) & A100-40GB; BF16 on A100-80GB.
             return 20.0
         return round(max(6.0, size_gib * 1.15), 1)
     return round(max(6.0, size_gib * 1.12), 1)
@@ -452,7 +466,12 @@ def inspect_single_drive_dir(
         hdr = gguf_layout.header
         arch = hdr.architecture if hdr and hdr.architecture != "unknown" else model_id.lower()
         quant = hdr.quantization if hdr and hdr.quantization != "unknown" else infer_quantization_from_name(gguf_layout.assembled_filename or model_id)
-        impl = resolve_gguf_implementation(arch, model_id)
+        impl = resolve_gguf_implementation(
+            arch,
+            model_id,
+            header_name=hdr.name if hdr else "",
+            template_style=hdr.template_style if hdr else "",
+        )
         mmproj_bytes = gguf_layout.mmproj_file.stat().st_size if gguf_layout.mmproj_file else 0
         total_bytes = gguf_layout.total_size_bytes + mmproj_bytes
         max_ctx = (hdr.context_length if hdr and hdr.context_length else 32768)
@@ -494,6 +513,28 @@ def inspect_single_drive_dir(
             shard_count=len(gguf_layout.source_files),
             layout=gguf_layout.layout,
             reason=f"{gguf_layout.reason} | {plan.reason}",
+        )
+
+    # 4. Standalone Diffusers LoRA adapter directory (e.g. Shar514/Flux-Uncensored-V2/lora.safetensors)
+    lora_files = sorted(
+        p
+        for p in model_dir.rglob("*.safetensors")
+        if p.is_file()
+        and not any(part in SKIPPED_DIR_NAMES for part in p.relative_to(model_dir).parts)
+        and 0 < p.stat().st_size <= MAX_STANDALONE_LORA_BYTES
+    )
+    if lora_files and not any(model_dir.rglob("*.gguf*")):
+        chosen_lora = next((p for p in lora_files if p.name.lower() == "lora.safetensors"), lora_files[0])
+        size_bytes = _dir_size_bytes(model_dir)
+        return InventoryCandidate(
+            id=model_id,
+            role="lora",
+            source_path=str(chosen_lora.parent),
+            implementation="diffusers_lora",
+            architecture="LoRA",
+            size_bytes=size_bytes,
+            modalities=["image"],
+            reason=f"Diffusers LoRA adapter ({chosen_lora.name})",
         )
 
     # Report explicit GGUF validation failures (e.g., 0-byte downloads or missing split parts).
@@ -541,6 +582,8 @@ def inspect_drive_models(
             inv.language_models.append(item)
         elif item.role == "image":
             inv.image_models.append(item)
+        elif item.role == "lora":
+            inv.lora_adapters.append(item)
         else:
             inv.excluded_models.append(item)
     return inv
@@ -551,6 +594,8 @@ def validate_selected_pair(
     language_model_id: str,
     image_model_id: str = "",
     *,
+    image_lora_id: str = "",
+    image_lora_scale: float = 0.85,
     total_vram_bytes: Optional[int] = None,
     available_ram_bytes: int = 0,
     cpu_count: int = 4,
@@ -604,6 +649,18 @@ def validate_selected_pair(
                 f"Selected image model '{img_id}' requires ~{img.min_vram_gib:.1f} GiB VRAM, "
                 f"but current GPU only has {avail_gib:.1f} GiB."
             )
+        lora_clean = image_lora_id.strip()
+        if lora_clean:
+            lora_dir = models_root / lora_clean
+            if not lora_dir.is_dir():
+                raise ValueError(f"Selected image LoRA directory not found on Drive: {lora_dir}")
+            lora_cand = inspect_single_drive_dir(lora_dir)
+            if lora_cand.role != "lora":
+                raise ValueError(f"'{lora_clean}' is not a valid Diffusers LoRA adapter: {lora_cand.reason}")
+            img.lora_id = lora_cand.id
+            img.lora_source_path = lora_cand.source_path
+            img.lora_scale = max(0.0, min(2.0, float(image_lora_scale)))
+            img.size_bytes += lora_cand.size_bytes
 
     if lang.implementation.startswith("gguf_"):
         gguf_layout = inspect_gguf_directory(lang_dir)
@@ -661,7 +718,7 @@ def validate_selected_pair(
 def format_inventory_report(inv: DriveInventory, *, gpu_summary: str = "Unknown GPU") -> str:
     """Format a copy-pasteable inventory report for the Colab Inventory cell."""
     lines = [
-        f"=== NEXUS AI LAB v2.3.0 — DRIVE MODEL INVENTORY ({gpu_summary}) ===",
+        f"=== NEXUS AI LAB v2.4.0 — DRIVE MODEL INVENTORY ({gpu_summary}) ===",
         "",
         f"Selectable Language Models ({len(inv.language_models)}):",
     ]
@@ -689,6 +746,13 @@ def format_inventory_report(inv: DriveInventory, *, gpu_summary: str = "Unknown 
             f"  - {m.id:<34} | impl={m.implementation:<11} | {m.size_bytes / GIB:5.1f} GiB "
             f"| minVRAM={m.min_vram_gib:4.1f} GiB | steps={m.default_steps:<2} | {fit}"
         )
+
+    if inv.lora_adapters:
+        lines.extend(["", f"Selectable Image LoRA Adapters ({len(inv.lora_adapters)}):"])
+        for m in inv.lora_adapters:
+            lines.append(
+                f"  - {m.id:<34} | {m.size_bytes / (1024**2):6.1f} MiB | {m.reason}"
+            )
 
     lines.extend(["", f"Skipped / Incomplete Folders ({len(inv.excluded_models)}):"])
     for m in inv.excluded_models:

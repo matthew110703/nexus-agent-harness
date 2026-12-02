@@ -21,9 +21,10 @@ LanguageImplName = Literal[
     "gguf_deepseek_qwen3_5",
     "gguf_llama3",
     "gguf_llama4",
+    "gguf_mistral",
     "gguf_generic",
 ]
-ImageImplName = Literal["flux2_klein", "sdxl"]
+ImageImplName = Literal["flux2_klein", "flux1_dev", "flux2_dev", "sdxl"]
 ReasoningMode = Literal["none", "binary_toggle", "effort_levels"]
 ImageQualityProfile = Literal["normal", "detailed", "maximum"]
 
@@ -39,11 +40,14 @@ LANGUAGE_IMPLEMENTATIONS: dict[str, tuple[str, str]] = {
     "gguf_deepseek_qwen3_5": ("models.language.gguf_deepseek_qwen3_5", "GgufDeepSeekQwen35Model"),
     "gguf_llama3": ("models.language.gguf_llama3", "GgufLlama3Model"),
     "gguf_llama4": ("models.language.gguf_llama4", "GgufLlama4Model"),
+    "gguf_mistral": ("models.language.gguf_mistral", "GgufMistralModel"),
     "gguf_generic": ("models.language.gguf_generic", "GgufGenericModel"),
 }
 
 IMAGE_IMPLEMENTATIONS: dict[str, tuple[str, str]] = {
     "flux2_klein": ("models.image.flux2_klein", "Flux2KleinImageModel"),
+    "flux1_dev": ("models.image.flux1_dev", "Flux1DevImageModel"),
+    "flux2_dev": ("models.image.flux2_dev", "Flux2DevImageModel"),
     "sdxl": ("models.image.sdxl", "SdxlImageModel"),
 }
 
@@ -170,6 +174,9 @@ class SelectedImageSpec:
     default_steps: int = 6
     min_vram_gib: float = 0.0
     size_bytes: int = 0
+    lora_id: Optional[str] = None
+    lora_path: Optional[str] = None
+    lora_scale: float = 0.85
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -183,6 +190,8 @@ class SelectedImageSpec:
         model_path = str(data.get("model_path") or "").strip()
         if not model_id or not model_path:
             raise ValueError("SelectedImageSpec requires non-empty id and model_path")
+        raw_lora_id = str(data.get("lora_id") or "").strip() or None
+        raw_lora_path = str(data.get("lora_path") or "").strip() or None
         return cls(
             id=model_id,
             display_name=str(data.get("display_name") or model_id),
@@ -192,6 +201,9 @@ class SelectedImageSpec:
             default_steps=int(data.get("default_steps") or 6),
             min_vram_gib=float(data.get("min_vram_gib") or 0.0),
             size_bytes=int(data.get("size_bytes") or 0),
+            lora_id=raw_lora_id,
+            lora_path=raw_lora_path,
+            lora_scale=float(data["lora_scale"]) if data.get("lora_scale") is not None else 0.85,
         )
 
 
@@ -300,6 +312,7 @@ def load_dedicated_image_runtime(
     model_id: str,
     model_path: Path,
     architecture: str = "unknown",
+    runtime_options: Optional[dict[str, Any]] = None,
 ) -> ImageModelRuntime:
     """Lazy-import and instantiate only the selected image model's dedicated module."""
     target = IMAGE_IMPLEMENTATIONS.get(implementation)
@@ -308,4 +321,14 @@ def load_dedicated_image_runtime(
     module_name, class_name = target
     mod = importlib.import_module(module_name)
     cls = getattr(mod, class_name)
-    return cls(model_id=model_id, model_path=model_path, architecture=architecture)
+    kwargs: dict[str, Any] = {
+        "model_id": model_id,
+        "model_path": model_path,
+        "architecture": architecture,
+    }
+    if implementation in ("flux1_dev", "flux2_dev") and runtime_options:
+        if runtime_options.get("lora_path"):
+            kwargs["lora_path"] = str(runtime_options["lora_path"])
+        if runtime_options.get("lora_scale") is not None:
+            kwargs["lora_scale"] = float(runtime_options["lora_scale"])
+    return cls(**kwargs)

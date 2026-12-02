@@ -165,6 +165,7 @@ def _classify_template(tpl: str) -> tuple[bool, bool, str]:
         and (
             "tool_calls" in low
             or "tool_call" in low
+            or "available_tools" in low
             or "python_tag" in low
             or "python_start" in low
             or "start_function_call" in low
@@ -175,6 +176,8 @@ def _classify_template(tpl: str) -> tuple[bool, bool, str]:
         style = "llama4"
     elif "<|start_header_id|>" in tpl or "<|eot_id|>" in tpl:
         style = "llama3"
+    elif "[INST]" in tpl or "[SYSTEM_PROMPT]" in tpl or "[AVAILABLE_TOOLS]" in tpl:
+        style = "mistral"
     elif "<|im_start|>" in tpl or "<|im_end|>" in tpl:
         style = "chatml"
     elif "<start_of_turn>" in tpl or "<end_of_turn>" in tpl:
@@ -242,15 +245,33 @@ def read_gguf_header(path: Path, *, max_kv_scan: int = 256) -> Optional[GgufHead
         return None
 
 
-def resolve_gguf_implementation(architecture: str, model_id: str = "") -> str:
-    """Map a GGUF `general.architecture` (with `model_id` fallback) to a Nexus implementation."""
+def resolve_gguf_implementation(
+    architecture: str,
+    model_id: str = "",
+    *,
+    header_name: str = "",
+    template_style: str = "",
+) -> str:
+    """Map a GGUF `general.architecture` (with `model_id` / header fallback) to a Nexus implementation."""
     arch = (architecture or "").strip().lower()
     low_id = (model_id or "").strip().lower()
+    low_name = (header_name or "").strip().lower()
+    tpl_style = (template_style or "").strip().lower()
 
     if "deepseek" in low_id and ("qwen" in low_id or arch in ("qwen35", "qwen35moe", "qwen3", "qwen2")):
         return "gguf_deepseek_qwen3_5"
     if arch in ("qwen35", "qwen35moe", "qwen3_5", "qwen3_5_moe"):
         return "gguf_qwen3_5"
+    # Mistral Small 3/3.2, Ministral, Devstral, Mixtral, Pixtral report `general.architecture == "llama"`
+    # in GGUF metadata — disambiguate BEFORE routing `arch == "llama"` to `gguf_llama3`.
+    mistral_tags = ("mistral", "ministral", "devstral", "mixtral", "pixtral")
+    if (
+        tpl_style == "mistral"
+        or any(tag in low_id for tag in mistral_tags)
+        or any(tag in low_name for tag in mistral_tags)
+        or any(tag in arch for tag in mistral_tags)
+    ):
+        return "gguf_mistral"
     if arch == "llama4":
         return "gguf_llama4"
     if arch == "llama":

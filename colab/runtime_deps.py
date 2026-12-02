@@ -203,6 +203,40 @@ def ensure_deepseek_vl() -> None:
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", "git+https://github.com/deepseek-ai/DeepSeek-VL.git"], check=False)
 
 
+def ensure_peft() -> None:
+    """Ensure peft is installed for Diffusers LoRA loading (e.g. Shar514/Flux-Uncensored-V2)."""
+    try:
+        import peft  # noqa: F401
+    except ImportError:
+        print("[DEPS] Installing peft for Diffusers LoRA support...")
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "peft>=0.13.0"], check=True)
+
+
+def ensure_sentencepiece() -> None:
+    """Ensure sentencepiece is installed for FLUX.1-dev T5-XXL tokenization."""
+    try:
+        import sentencepiece  # noqa: F401
+    except ImportError:
+        print("[DEPS] Installing sentencepiece for FLUX T5 tokenizer...")
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "sentencepiece"], check=True)
+
+
+def ensure_diffusers_pipeline(class_name: str) -> None:
+    """Ensure installed `diffusers` exports `class_name` (e.g. `Flux2Pipeline`), upgrading if needed."""
+    try:
+        import diffusers  # type: ignore[import-not-found]
+
+        if hasattr(diffusers, class_name):
+            return
+    except ImportError:
+        pass
+    print(f"[DEPS] Upgrading diffusers to provide {class_name}...")
+    subprocess.run(
+        [sys.executable, "-m", "pip", "install", "-q", "-U", "git+https://github.com/huggingface/diffusers.git"],
+        check=True,
+    )
+
+
 def prepare_dependencies_for_model(implementation: str) -> None:
     """Check and fetch required runtime packages for the chosen implementation."""
     if implementation.startswith("gguf_"):
@@ -213,3 +247,16 @@ def prepare_dependencies_for_model(implementation: str) -> None:
             ensure_deepseek_vl2()
         elif implementation == "deepseek_vl":
             ensure_deepseek_vl()
+
+
+def prepare_dependencies_for_image_model(implementation: str, *, has_lora: bool = False) -> None:
+    """Check and fetch required runtime packages for the chosen image pipeline and optional LoRA."""
+    if implementation in ("flux1_dev", "flux2_dev"):
+        ensure_bitsandbytes()
+    if implementation == "flux1_dev":
+        ensure_sentencepiece()
+        ensure_diffusers_pipeline("FluxPipeline")
+    elif implementation == "flux2_dev":
+        ensure_diffusers_pipeline("Flux2Pipeline")
+    if has_lora:
+        ensure_peft()

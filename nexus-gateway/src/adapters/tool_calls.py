@@ -34,6 +34,7 @@ IMPLEMENTED_PARSER_FAMILIES = frozenset({
     "gguf_deepseek_qwen3_5",
     "gguf_llama3",
     "gguf_llama4",
+    "gguf_mistral",
     "gguf_generic",
 })
 
@@ -125,6 +126,7 @@ class Qwen35XmlToolStreamParser:
         "<|python_tag|>",
         "<|tool_call|>",
         "<start_function_call>",
+        "[TOOL_CALLS]",
     )
 
     def __init__(self, *, started_in_think: bool = False, buffer_brackets: bool = False) -> None:
@@ -242,6 +244,33 @@ class Qwen35XmlToolStreamParser:
                     self._buffer = self._buffer[safe:]
                 break
 
+            if self._state == "mistral_call":
+                # Mistral Small 3.2 emits `[TOOL_CALLS]name[ARGS]{...}` (possibly repeated) or
+                # `[TOOL_CALLS][{"name": ..., "arguments": ...}]` until EOS (`</s>`) or turn boundary.
+                stop_idx = -1
+                stop_len = 0
+                for end_tok in ("</s>", "[INST]", "<|im_end|>", "<|eot_id|>", "<|eot|>"):
+                    pos = self._buffer.find(end_tok)
+                    if pos != -1 and (stop_idx == -1 or pos < stop_idx):
+                        stop_idx = pos
+                        stop_len = len(end_tok)
+                if stop_idx != -1:
+                    self._call_buf += self._buffer[:stop_idx]
+                    self._raw_calls.extend(_parse_mistral_tool_calls_block(self._call_buf))
+                    self._call_buf = ""
+                    self._state = "text"
+                    self._buffer = self._buffer[stop_idx + stop_len :]
+                    continue
+                keep = max(
+                    _partial_prefix_len(self._buffer, tok)
+                    for tok in ("</s>", "[INST]", "<|im_end|>", "<|eot_id|>", "<|eot|>")
+                )
+                safe = len(self._buffer) - keep
+                if safe > 0:
+                    self._call_buf += self._buffer[:safe]
+                    self._buffer = self._buffer[safe:]
+                break
+
             if self._state == "gemma_call":
                 stop_idx = -1
                 stop_len = 0
@@ -346,6 +375,9 @@ class Qwen35XmlToolStreamParser:
                 elif tag == "<|python_tag|>":
                     self._state = "python_call"
                     self._call_buf = ""
+                elif tag == "[TOOL_CALLS]":
+                    self._state = "mistral_call"
+                    self._call_buf = ""
                 elif tag in ("<|tool_call|>", "<start_function_call>"):
                     self._state = "gemma_call"
                     self._call_buf = ""
@@ -401,6 +433,13 @@ class Qwen35XmlToolStreamParser:
             if tail:
                 objs = _split_json_objects(tail)
                 self._raw_calls.extend(objs if objs else [tail])
+            self._state = "text"
+            self._call_buf = ""
+            self._buffer = ""
+        elif self._state == "mistral_call":
+            tail = _truncate_at_turn_boundary(self._call_buf + self._buffer).strip()
+            if tail:
+                self._raw_calls.extend(_parse_mistral_tool_calls_block(tail))
             self._state = "text"
             self._call_buf = ""
             self._buffer = ""
@@ -900,6 +939,7 @@ def create_tool_parser(implementation: str, *, started_in_think: bool = False) -
         "gguf_qwen3_5",
         "gguf_gemma4",
         "gguf_deepseek_qwen3_5",
+        "gguf_mistral",
         "gguf_generic",
     ):
         return Qwen35XmlToolStreamParser(started_in_think=started_in_think)
@@ -908,6 +948,50 @@ def create_tool_parser(implementation: str, *, started_in_think: bool = False) -
     if implementation in ("gemma3", "deepseek_vl2", "deepseek_vl"):
         return FencedJsonToolStreamParser()
     raise ValueError(f"No dedicated tool/stream parser for implementation {implementation!r}")
+
+
+def _parse_mistral_tool_calls_block(raw: str) -> list[str]:
+    """Parse Mistral `[TOOL_CALLS]` payloads (`name[ARGS]{...}` or `[{"name": ..., "arguments": ...}]`)."""
+    text = raw.strip()
+    if not text:
+        return []
+    out: list[str] = []
+    # Split on repeated `[TOOL_CALLS]` markers when multiple calls were emitted in sequence.
+    segments = [seg.strip() for seg in text.split("[TOOL_CALLS]") if seg.strip()]
+    for seg in segments:
+        if "[ARGS]" in seg:
+            name_part, args_part = seg.split("[ARGS]", 1)
+            fn_name = name_part.strip()
+            # Optional `[CALL_ID]...` marker in Mistral 3.2 templates before `[ARGS]`
+            if "[CALL_ID]" in fn_name:
+                fn_name = fn_name.split("[CALL_ID]", 1)[0].strip()
+            args_str = args_part.strip()
+            # Extract first valid JSON object from args_str
+            objs = _split_json_objects(args_str)
+            if fn_name and objs:
+                try:
+                    parsed_args = json.loads(objs[0])
+                except Exception:
+                    parsed_args = {}
+                if isinstance(parsed_args, dict):
+                    out.append(json.dumps({"name": fn_name, "arguments": parsed_args}, ensure_ascii=False))
+                    continue
+        if seg.startswith("["):
+            try:
+                arr = json.loads(seg)
+                if isinstance(arr, list):
+                    for item in arr:
+                        if isinstance(item, dict):
+                            out.append(json.dumps(item, ensure_ascii=False))
+                    continue
+            except Exception:
+                pass
+        objs = _split_json_objects(seg)
+        if objs:
+            out.extend(objs)
+        else:
+            out.append(seg)
+    return out
 
 
 def _split_json_objects(raw: str) -> list[str]:

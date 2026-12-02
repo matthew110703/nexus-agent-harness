@@ -32,9 +32,11 @@ function titleCaseToken(token: string): string {
   if (lower === 'fp8' || lower === 'fp16' || lower === 'bf16' || lower === 'int4' || lower === 'int8' || lower === 'awq' || lower === 'gptq' || lower === 'gguf') {
     return token.toUpperCase()
   }
+  if (lower === 'flux.1' || lower === 'flux1') return 'FLUX.1'
   if (lower === 'flux.2' || lower === 'flux2') return 'FLUX.2'
   if (lower === 'sdxl') return 'SDXL'
   if (lower === 'qwen') return 'Qwen'
+  if (/^(?:i?q\d|k|m|s|xs|xxs|nl|l)$/i.test(token)) return token.toUpperCase()
   return token.charAt(0).toUpperCase() + token.slice(1).toLowerCase()
 }
 

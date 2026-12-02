@@ -28,6 +28,7 @@ UNIVERSAL_TURN_STOPS: tuple[str, ...] = (
 FAMILY_EXTRA_STOPS: dict[str, tuple[str, ...]] = {
     "gguf_llama3": ("<|eot_id|>", "<|eom_id|>", "<|end_of_text|>", "<|start_header_id|>"),
     "gguf_llama4": ("<|eot|>", "<|end_of_text|>", "<|header_start|>", "<|python_end|>"),
+    "gguf_mistral": ("</s>", "[INST]", "[/INST]", "[SYSTEM_PROMPT]"),
     "gguf_gemma4": ("<end_of_turn>", "<eos>", "<start_of_turn>"),
     "gemma3": ("<end_of_turn>", "<eos>", "<start_of_turn>"),
     "qwen3_vl": ("<|im_end|>", "<|endoftext|>"),
@@ -118,7 +119,13 @@ def build_model_capability_profile(
     compact_schemas = bool(ctx_win <= 32768 or impl.startswith("gguf_") or impl in ("gemma3", "deepseek_vl2", "deepseek_vl"))
     max_desc = 180 if ctx_win <= 16384 else 240
 
-    if aggressive_q or impl in ("gguf_llama3", "gguf_llama4"):
+    if impl == "gguf_mistral":
+        tool_temp = 0.15
+        chat_temp = 0.5
+        top_p = 0.9
+        min_p = 0.05
+        repeat_penalty = 1.04
+    elif aggressive_q or impl in ("gguf_llama3", "gguf_llama4"):
         tool_temp = 0.2
         chat_temp = 0.5
         top_p = 0.85
@@ -156,6 +163,9 @@ def build_model_capability_profile(
     elif impl == "gguf_llama4":
         if header is None or (not tpl_has_tools) or tpl_ipython or tpl_style != "llama4":
             tpl_override = "llama4_scout_nexus.jinja"
+    elif impl == "gguf_mistral":
+        if header is None or (not tpl_has_tools) or tpl_style != "mistral":
+            tpl_override = "mistral_small_3_2_nexus.jinja"
 
     return ModelCapabilityProfile(
         model_id=lang_spec.id,
