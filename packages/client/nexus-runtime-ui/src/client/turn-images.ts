@@ -115,6 +115,7 @@ export const nexusTurnImagesDefinition: ConversationNodeDefinition<NexusTurnImag
       drivePath: drivePath || prev.drivePath,
       workspacePath: workspacePath || prev.workspacePath,
       masterPath: masterPath || prev.masterPath,
+      prompt: strField(meta, 'prompt') || prev.prompt,
     }
   },
   buildViewNode: (context) => {

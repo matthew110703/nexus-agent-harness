@@ -555,3 +555,39 @@ def test_ensure_compatible_torchao_upgrades_or_uninstalls_stale_010(monkeypatch:
     runtime_deps.ensure_compatible_torchao()
     assert any("torchao>=0.16.0" in c for c in cmds)
     assert any("uninstall" in c and "torchao" in c for c in cmds)
+
+
+def test_capability_grounding_image_prompt_rules_flux_lora_and_sdxl(tmp_path: Path) -> None:
+    from core.capabilities import build_capability_grounding
+
+    lang = SelectedLanguageSpec(
+        id="Mistral-Small-3.2-24B-Ultra-Uncensored-Heretic-Q4_K_M",
+        display_name="Mistral Small 3.2 24B",
+        model_path=str(tmp_path),
+        implementation="gguf_mistral",
+        architecture="llama",
+    )
+    flux_img = SelectedImageSpec(
+        id="FLUX.1-dev",
+        display_name="FLUX.1-dev",
+        model_path=str(tmp_path),
+        implementation="flux1_dev",
+        architecture="FluxPipeline",
+        lora_id="Flux-Uncensored-V2",
+    )
+    flux_grounding = build_capability_grounding(build_model_capability_profile(lang, img_spec=flux_img))
+    assert "Image Prompting Rules (FLUX.1-dev)" in flux_grounding
+    assert "natural-language" in flux_grounding
+    assert "Flux-Uncensored-V2" in flux_grounding
+    assert "/img " in flux_grounding
+
+    sdxl_img = SelectedImageSpec(
+        id="LUSTIFY-v2.0",
+        display_name="LUSTIFY-v2.0",
+        model_path=str(tmp_path),
+        implementation="sdxl",
+        architecture="StableDiffusionXLPipeline",
+    )
+    sdxl_grounding = build_capability_grounding(build_model_capability_profile(lang, img_spec=sdxl_img))
+    assert "Image Prompting Rules (LUSTIFY-v2.0)" in sdxl_grounding
+    assert "comma-separated" in sdxl_grounding

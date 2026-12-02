@@ -72,6 +72,8 @@ export function NexusTurnImagesTail(props: NexusTurnImagesTailProps) {
   const [errorMap, setErrorMap] = useState<Record<string, boolean>>({})
   const [lightbox, setLightbox] = useState<LightboxState | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [copiedPromptId, setCopiedPromptId] = useState<string | null>(null)
+  const [promptOpenMap, setPromptOpenMap] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
     if (lightbox === null || typeof window === 'undefined') return
@@ -195,6 +197,20 @@ export function NexusTurnImagesTail(props: NexusTurnImagesTailProps) {
               </div>
 
               <div className={css.footerActions}>
+                {item.prompt ? (
+                  <button
+                    type="button"
+                    className={css.actionBtn}
+                    aria-expanded={promptOpenMap[item.callId] === true}
+                    onClick={() => {
+                      setPromptOpenMap(prev => ({ ...prev, [item.callId]: !prev[item.callId] }))
+                    }}
+                  >
+                    {promptOpenMap[item.callId] === true
+                      ? tNexus('imageCard.hidePrompt')
+                      : tNexus('imageCard.showPrompt')}
+                  </button>
+                ) : null}
                 {sidebarTargetPath ? (
                   <button
                     type="button"
@@ -224,6 +240,29 @@ export function NexusTurnImagesTail(props: NexusTurnImagesTailProps) {
                 ) : null}
               </div>
             </div>
+
+            {item.prompt && promptOpenMap[item.callId] === true ? (
+              <div className={css.promptDrawer} data-nexus-image-prompt={item.callId}>
+                <div className={css.promptHeader}>
+                  <span className={css.promptLabel}>{tNexus('imageCard.promptLabel')}</span>
+                  <button
+                    type="button"
+                    className={css.actionBtn}
+                    onClick={() => {
+                      void navigator.clipboard.writeText(item.prompt).then(() => {
+                        setCopiedPromptId(item.callId)
+                        setTimeout(() => {
+                          setCopiedPromptId(cur => (cur === item.callId ? null : cur))
+                        }, 1500)
+                      })
+                    }}
+                  >
+                    {copiedPromptId === item.callId ? tNexus('imageCard.copied') : tNexus('imageCard.copyPrompt')}
+                  </button>
+                </div>
+                <p className={css.promptText}>{item.prompt}</p>
+              </div>
+            ) : null}
           </div>
         )
       })}

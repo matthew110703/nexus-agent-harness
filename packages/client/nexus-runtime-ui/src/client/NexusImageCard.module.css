@@ -344,3 +344,35 @@
   background: var(--dsw-specific-input-major);
   box-shadow: var(--dsw-elevation-prominent);
 }
+
+.promptDrawer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--dsw-alias-border-subtle, rgba(128, 128, 128, 0.16));
+  background: var(--dsw-alias-bg-subtle, rgba(128, 128, 128, 0.05));
+}
+
+.promptHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.promptLabel {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.promptText {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

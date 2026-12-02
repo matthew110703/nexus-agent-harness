@@ -124,6 +124,20 @@ describe('nexusTurnImagesDefinition', () => {
     })
     expect(openFile).toHaveBeenCalledWith(sampleImage.workspacePath)
 
+    // Prompt drawer starts collapsed and expands on click to reveal exact prompt + copy button.
+    expect(container.querySelector(`[data-nexus-image-prompt="${sampleImage.callId}"]`)).toBeNull()
+    const promptToggleBtn = Array.from(container.querySelectorAll('button')).find(
+      b => b.textContent === 'Prompt',
+    )!
+    expect(promptToggleBtn).toBeDefined()
+    await act(async () => {
+      promptToggleBtn.click()
+    })
+    const drawer = container.querySelector(`[data-nexus-image-prompt="${sampleImage.callId}"]`)
+    expect(drawer).not.toBeNull()
+    expect(drawer?.textContent).toContain(sampleImage.prompt)
+    expect(drawer?.textContent).toContain('Copy prompt')
+
     const zoomStageBtn = container.querySelector('button[aria-label="Zoom"]') as HTMLButtonElement
     await act(async () => {
       zoomStageBtn.click()

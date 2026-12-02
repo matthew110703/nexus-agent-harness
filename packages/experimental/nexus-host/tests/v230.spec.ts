@@ -7,6 +7,7 @@ import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { describe, expect, it, vi } from 'vitest'
 import {
   createNexusGenerateImageTool,
+  extractVerbatimImagePrompt,
   shouldBlockUnsolicitedImageGen,
 } from '../src/index.ts'
 
@@ -17,6 +18,10 @@ describe('nexus-host v2.3.0 — intent guard, fs/observed workspace sync & overl
     expect(shouldBlockUnsolicitedImageGen('What is this?', 'a person standing', true)).toBe(true)
     expect(shouldBlockUnsolicitedImageGen('Turn this photo into a cyberpunk anime portrait', 'cyberpunk anime portrait', true)).toBe(false)
     expect(shouldBlockUnsolicitedImageGen('Generate a neon skyline at dusk', 'neon skyline at dusk', false)).toBe(false)
+    expect(shouldBlockUnsolicitedImageGen('/img portrait under neon rain?', 'portrait', true)).toBe(false)
+    expect(extractVerbatimImagePrompt('/img  exact verbatim prompt here  ')).toBe('exact verbatim prompt here')
+    expect(extractVerbatimImagePrompt('/raw multi-line\nprompt')).toBe('multi-line\nprompt')
+    expect(extractVerbatimImagePrompt('generate a sunset')).toBeUndefined()
   })
 
   it('aborts nexus_generate_image with ToolArgsError before calling GPU when user asks to identify an uploaded image', async () => {

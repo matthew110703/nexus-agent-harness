@@ -69,6 +69,8 @@ class ModelCapabilityProfile:
     template_has_tools: bool = True
     template_has_ipython_compulsion: bool = False
     template_style: str = "unknown"
+    image_implementation: Optional[str] = None
+    image_lora_id: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -177,6 +179,8 @@ def build_model_capability_profile(
         vision_input_enabled=vision_enabled,
         image_generation_enabled=image_gen_enabled,
         image_model_id=img_spec.id if img_spec is not None else None,
+        image_implementation=img_spec.implementation if img_spec is not None else None,
+        image_lora_id=img_spec.lora_id if img_spec is not None else None,
         is_aggressive_quant=aggressive_q,
         compact_tool_schemas=compact_schemas,
         max_tool_desc_chars=max_desc,
@@ -193,6 +197,39 @@ def build_model_capability_profile(
     )
 
 
+def _build_image_prompt_guidance(profile: ModelCapabilityProfile) -> str:
+    """Return concise, architecture-specific prompt-crafting rules for `nexus_generate_image`."""
+    impl = (profile.image_implementation or "").lower()
+    lora_note = (
+        f" Active LoRA: `{profile.image_lora_id}` — preserve all explicit, stylistic, or subject details requested by the user without softening or omitting them."
+        if profile.image_lora_id
+        else ""
+    )
+    if impl in ("flux1_dev", "flux2_dev", "flux2_klein"):
+        style_rule = (
+            "Write a vivid, concrete natural-language visual description (50-150 words) in order: "
+            "subject & appearance -> pose/action/expression -> clothing/materials -> setting/background -> "
+            "lighting & atmosphere -> camera/lens/framing -> artistic style. "
+            'Put any text to render inside "double quotes". Avoid SDXL tag-spam (e.g. "masterpiece, best quality, 8k").'
+        )
+    elif impl == "sdxl":
+        style_rule = (
+            "Write concise, high-signal comma-separated visual descriptors covering subject, pose, outfit, "
+            "setting, lighting, camera angle/lens, and photographic or artistic style."
+        )
+    else:
+        style_rule = (
+            "Write a concrete, detailed visual description covering subject, pose, clothing, setting, "
+            "lighting, framing, and style."
+        )
+    return (
+        f"- Image Prompting Rules ({profile.image_model_id}): {style_rule}{lora_note} "
+        "Preserve 100% of user-specified details (counts, colors, angles, framing, text, style) without summarizing away specifics. "
+        "On follow-up edits ('same scene, change lighting'), carry forward every unchanged visual detail from your previous `nexus_generate_image` prompt and change only what the user asked to change. "
+        "If the user prefixes with `/img ` or `/raw ` or asks for exact wording, pass their prompt verbatim without rewriting."
+    )
+
+
 def build_capability_grounding(profile: ModelCapabilityProfile) -> str:
     """Build a concise, factual self-awareness header prepended to the system prompt."""
     vision_line = (
@@ -206,14 +243,16 @@ def build_capability_grounding(profile: ModelCapabilityProfile) -> str:
             "IMPORTANT: `nexus_generate_image` is a blind image synthesizer — it CANNOT see, analyze, or identify images. "
             "ONLY call `nexus_generate_image` when the user explicitly asks to generate, draw, create, edit, or restyle an image."
         )
+        prompt_guidance_line = f"\n{_build_image_prompt_guidance(profile)}"
     else:
         img_gen_line = "DISABLED for this session."
+        prompt_guidance_line = ""
 
     return (
         "[Nexus Runtime Capabilities]\n"
         f"- Active Language Model: {profile.display_name} ({profile.model_id}, context={profile.context_window} tokens)\n"
         f"- Vision Input (seeing uploaded images): {vision_line}\n"
-        f"- Image Generation / Editing: {img_gen_line}\n"
+        f"- Image Generation / Editing: {img_gen_line}{prompt_guidance_line}\n"
         "- Response Discipline: Answer greetings, capability questions, and general questions directly in plain text without calling tools. "
         "Never output simulated `<|im_start|>` / `<|im_end|>` turns or raw `[func(...)]` text."
     )

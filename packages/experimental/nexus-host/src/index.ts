@@ -89,6 +89,19 @@ export function assertLoopbackGatewayUrl(rawUrl: string): URL {
   return parsed
 }
 
+const VERBATIM_IMAGE_PREFIX_RE = /^\s*\/(?:img|raw)\s+([\s\S]+)$/i
+
+/**
+ * Extract a user-supplied verbatim image prompt when the message starts with `/img ` or `/raw `.
+ * @param userText - Latest human prompt text in the session.
+ * @returns Trimmed verbatim prompt, or `undefined` when no verbatim prefix is present.
+ */
+export function extractVerbatimImagePrompt(userText: string): string | undefined {
+  const match = VERBATIM_IMAGE_PREFIX_RE.exec(userText)
+  const extracted = match?.[1]?.trim()
+  return extracted ? extracted : undefined
+}
+
 /**
  * Check whether an image generation call is actually a hallucinated attempt to identify
  * or analyze an uploaded image when the user asked a visual question without requesting generation.
@@ -103,6 +116,9 @@ export function shouldBlockUnsolicitedImageGen(
   hasUploadedImage: boolean,
 ): boolean {
   const cleanUser = userText.trim()
+  if (extractVerbatimImagePrompt(cleanUser) !== undefined) {
+    return false
+  }
   const cleanPrompt = promptArg.trim()
   if (VISUAL_QUESTION_RE.test(cleanPrompt) && !EXPLICIT_IMAGE_GEN_RE.test(cleanPrompt)) {
     return true
@@ -346,7 +362,14 @@ export function createNexusGenerateImageTool(
       + 'ONLY call this tool when the user explicitly asks to generate, draw, create, edit, or restyle an image. '
       + 'Do not emit a Markdown ![]() image link after calling this tool.',
     parameters: {
-      prompt: { type: 'string', description: 'Visual prompt describing the new or edited image to synthesize.', required: true },
+      prompt: {
+        type: 'string',
+        description:
+          'Detailed, faithful visual prompt describing the exact subject, pose, clothing, setting, lighting, '
+          + 'framing, and style to synthesize. Preserve 100% of user-specified details; on follow-up edits, '
+          + 'carry forward unchanged details from the prior prompt. Pass `/img` or `/raw` text verbatim.',
+        required: true,
+      },
       quality: {
         type: 'string',
         enum: ['normal', 'detailed', 'maximum'],
@@ -386,6 +409,7 @@ export function createNexusGenerateImageTool(
           drivePath: { type: 'string' },
           workspacePath: { type: 'string' },
           masterPath: { type: 'string' },
+          prompt: { type: 'string' },
           attachment: { type: 'json' },
         },
       },
@@ -420,6 +444,7 @@ export function createNexusGenerateImageTool(
           drivePath: value.drivePath ?? '',
           workspacePath: value.workspacePath ?? '',
           masterPath: value.masterPath ?? '',
+          prompt: value.prompt ?? '',
         }
       },
     },
@@ -439,6 +464,8 @@ export function createNexusGenerateImageTool(
           + 'The user did not ask to generate or edit an image. Answer the user directly in plain text without calling nexus_generate_image.',
         ])
       }
+
+      const effectivePrompt = extractVerbatimImagePrompt(latestTurn.text) ?? args.prompt.trim()
 
       const endpoint = new URL('/v1/images/generations', baseUrl)
       const timeoutSignal = AbortSignal.timeout(config.imageTimeoutMs)
@@ -487,7 +514,7 @@ export function createNexusGenerateImageTool(
             authorization: `Bearer ${apiKey}`,
           },
           body: JSON.stringify({
-            prompt: args.prompt,
+            prompt: effectivePrompt,
             quality: args.quality,
             width: args.width,
             height: args.height,
@@ -549,6 +576,7 @@ export function createNexusGenerateImageTool(
         drivePath: payload.drive_path ?? payload.master_path ?? '',
         workspacePath: finalWorkspacePath,
         masterPath: finalWorkspacePath || payload.master_path || payload.drive_path || '',
+        prompt: effectivePrompt,
         attachment: attachmentJson,
       }
     },
@@ -653,8 +681,9 @@ export function apply(
         name: 'tool:nexus_generate_image',
         order: 2950,
         text:
-          'Only call `nexus_generate_image` when the user explicitly asks to create, draw, generate, edit, or restyle an image. '
-          + '`nexus_generate_image` cannot see, OCR, describe, or identify uploaded images; never call it to analyze an attached image.',
+          'Only call `nexus_generate_image` when the user explicitly asks to create, draw, generate, edit, or restyle an image (or starts a message with `/img ` or `/raw `). '
+          + '`nexus_generate_image` cannot see, OCR, describe, or identify uploaded images; never call it to analyze an attached image. '
+          + 'When crafting `prompt`, preserve every user-specified detail (subject, pose, clothing, setting, lighting, framing, colors, quoted text, style), carry forward unchanged details on follow-up edits, and pass `/img`/`/raw` text verbatim.',
         retirement: 'The nexus_generate_image tool is no longer available.',
       })
     }
