@@ -221,8 +221,47 @@ def ensure_sentencepiece() -> None:
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", "sentencepiece"], check=True)
 
 
+def _parse_version_tuple(raw: str) -> tuple[int, ...]:
+    import re
+
+    parts = re.findall(r"\d+", raw or "")
+    return tuple(int(p) for p in parts[:3]) if parts else (0,)
+
+
+def ensure_compatible_torchao(min_version: tuple[int, int, int] = (0, 16, 0)) -> None:
+    """Resolve Colab's preinstalled `torchao 0.10.0` conflict with modern `diffusers`/`transformers` (>= 0.16.0 required)."""
+    import importlib.metadata
+
+    try:
+        installed = importlib.metadata.version("torchao")
+    except importlib.metadata.PackageNotFoundError:
+        return
+
+    if _parse_version_tuple(installed) >= min_version:
+        return
+
+    min_str = ".".join(str(x) for x in min_version)
+    print(f"[DEPS] Incompatible torchao {installed} detected (diffusers requires >= {min_str}); upgrading...")
+    res = subprocess.run(
+        [sys.executable, "-m", "pip", "install", "-q", "-U", f"torchao>={min_str}"],
+        check=False,
+    )
+    if res.returncode == 0:
+        try:
+            new_ver = importlib.metadata.version("torchao")
+            if _parse_version_tuple(new_ver) >= min_version:
+                print(f"[DEPS] Upgraded torchao to {new_ver}.")
+                return
+        except importlib.metadata.PackageNotFoundError:
+            return
+
+    print(f"[DEPS] Removing incompatible torchao {installed} (Nexus uses bitsandbytes for quantization)...")
+    subprocess.run([sys.executable, "-m", "pip", "uninstall", "-y", "-q", "torchao"], check=False)
+
+
 def ensure_diffusers_pipeline(class_name: str) -> None:
     """Ensure installed `diffusers` exports `class_name` (e.g. `Flux2Pipeline`), upgrading if needed."""
+    ensure_compatible_torchao()
     try:
         import diffusers  # type: ignore[import-not-found]
 
@@ -242,6 +281,7 @@ def prepare_dependencies_for_model(implementation: str) -> None:
     if implementation.startswith("gguf_"):
         ensure_llama_server()
     elif implementation in ("gemma3", "deepseek_vl2", "deepseek_vl", "gpt_oss"):
+        ensure_compatible_torchao()
         ensure_bitsandbytes()
         if implementation == "deepseek_vl2":
             ensure_deepseek_vl2()
@@ -251,6 +291,7 @@ def prepare_dependencies_for_model(implementation: str) -> None:
 
 def prepare_dependencies_for_image_model(implementation: str, *, has_lora: bool = False) -> None:
     """Check and fetch required runtime packages for the chosen image pipeline and optional LoRA."""
+    ensure_compatible_torchao()
     if implementation in ("flux1_dev", "flux2_dev"):
         ensure_bitsandbytes()
     if implementation == "flux1_dev":

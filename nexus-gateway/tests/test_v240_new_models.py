@@ -537,3 +537,21 @@ def test_staging_stages_lora_alongside_image_model(tmp_path: Path) -> None:
     assert cfg.image_model.lora_id == "Flux-Uncensored-V2"
     assert cfg.image_model.lora_path is not None
     assert (Path(cfg.image_model.lora_path) / "lora.safetensors").is_file()
+
+
+def test_ensure_compatible_torchao_upgrades_or_uninstalls_stale_010(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib.metadata
+    import runtime_deps  # type: ignore[import-not-found]
+
+    versions = iter(["0.10.0", "0.10.0"])
+    monkeypatch.setattr(importlib.metadata, "version", lambda _pkg: next(versions))
+    cmds: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kw: Any) -> Any:
+        cmds.append(cmd)
+        return types.SimpleNamespace(returncode=1 if "install" in cmd else 0)
+
+    monkeypatch.setattr(runtime_deps.subprocess, "run", fake_run)
+    runtime_deps.ensure_compatible_torchao()
+    assert any("torchao>=0.16.0" in c for c in cmds)
+    assert any("uninstall" in c and "torchao" in c for c in cmds)
