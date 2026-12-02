@@ -46,13 +46,68 @@ class WorkerManager:
     def active_model_id(self) -> Optional[str]:
         return self._active_model_id
 
-    def _python_for_backend(self, backend: WorkerBackend) -> str:
+    def _python_for_backend(
+        self,
+        backend: WorkerBackend,
+        on_progress: Optional[ProgressCallback] = None,
+    ) -> str:
         if backend == "ltx25" and self._config.ltx25_python:
             return self._config.ltx25_python
         if backend == "hunyuan15" and self._config.hunyuan15_python:
             return self._config.hunyuan15_python
         if backend == "flux" and self._config.flux_python:
             return self._config.flux_python
+
+        # Automatic on-demand isolated Python 3.12 venv provisioning when NEXUS_VIDEO_VENVS_DIR is configured
+        venvs_root_raw = os.environ.get("NEXUS_VIDEO_VENVS_DIR", "").strip()
+        if venvs_root_raw and backend in ("ltx25", "hunyuan15"):
+            import shutil
+
+            venvs_root = Path(venvs_root_raw)
+            venv_dir = venvs_root / (f"py312-{backend}")
+            py_bin = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+            if py_bin.is_file():
+                return str(py_bin)
+            if shutil.which("uv") is not None:
+                if on_progress:
+                    on_progress(
+                        "loading_model",
+                        f"Provisioning isolated Python 3.12 runtime for {backend} (first use)...",
+                        None,
+                        None,
+                    )
+                venvs_root.mkdir(parents=True, exist_ok=True)
+                subprocess.run(["uv", "venv", "--python", "3.12", str(venv_dir)], check=True)
+                pkgs = (
+                    [
+                        "torch==2.6.0",
+                        "torchvision",
+                        "transformers==4.57.1",
+                        "diffusers==0.35.0",
+                        "accelerate",
+                        "safetensors",
+                        "numpy==1.26.4",
+                        "Pillow",
+                        "imageio[ffmpeg]",
+                        "einops",
+                        "sentencepiece",
+                    ]
+                    if backend == "hunyuan15"
+                    else [
+                        "torch>=2.6.0",
+                        "torchvision",
+                        "torchaudio",
+                        "diffusers>=0.36.0",
+                        "transformers>=4.57.0",
+                        "accelerate",
+                        "safetensors",
+                        "Pillow",
+                        "imageio[ffmpeg]",
+                        "einops",
+                    ]
+                )
+                subprocess.run(["uv", "pip", "install", "--python", str(py_bin), *pkgs], check=True)
+                return str(py_bin)
         return sys.executable
 
     def _kill_process_locked(self) -> None:
@@ -106,7 +161,11 @@ class WorkerManager:
             self._kill_process_locked()
             return True
 
-    def _ensure_worker_started(self, backend: WorkerBackend) -> subprocess.Popen[str]:
+    def _ensure_worker_started(
+        self,
+        backend: WorkerBackend,
+        on_progress: Optional[ProgressCallback] = None,
+    ) -> subprocess.Popen[str]:
         with self._lock:
             if self._proc is not None and self._proc.poll() is None and self._backend == backend:
                 return self._proc
@@ -114,7 +173,7 @@ class WorkerManager:
             self._kill_process_locked()
             self._cancel_requested = False
 
-            py_exe = self._python_for_backend(backend)
+            py_exe = self._python_for_backend(backend, on_progress=on_progress)
             runner_path = self._src_dir / "workers" / "runner.py"
             env = os.environ.copy()
             existing_pp = env.get("PYTHONPATH", "")
@@ -149,7 +208,7 @@ class WorkerManager:
     ) -> dict[str, Any]:
         """Run a single RPC operation on the isolated worker and return its result payload."""
         effective_backend: WorkerBackend = "dry_run" if self._config.dry_run_worker else backend
-        proc = self._ensure_worker_started(effective_backend)
+        proc = self._ensure_worker_started(effective_backend, on_progress=on_progress)
         request_id = f"req_{secrets.token_hex(6)}"
         cmd = WorkerCommand(op=op, request_id=request_id, payload=payload)  # type: ignore[arg-type]
 

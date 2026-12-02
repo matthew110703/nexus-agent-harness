@@ -59,6 +59,7 @@ os.environ["NEXUS_VIDEO_DRIVE_ROOT"] = str(NEXUS_DRIVE_ROOT)
 os.environ["NEXUS_VIDEO_MODELS_ROOT"] = str(NEXUS_DRIVE_ROOT / "models")
 os.environ["NEXUS_VIDEO_STUDIO_ROOT"] = str(NEXUS_DRIVE_ROOT / "video-studio")
 os.environ["NEXUS_VIDEO_STAGE_DIR"] = str(NEXUS_VIDEO_STAGE_DIR)
+os.environ["NEXUS_VIDEO_VENVS_DIR"] = str(NEXUS_VIDEO_VENVS_DIR)
 os.environ["NEXUS_VIDEO_HOST"] = NEXUS_VIDEO_HOST
 os.environ["NEXUS_VIDEO_PORT"] = str(NEXUS_VIDEO_PORT)
 os.environ["NEXUS_VIDEO_API_KEY"] = NEXUS_VIDEO_API_KEY
@@ -120,15 +121,12 @@ if fk:
     print(f"- Storyboard Keyframes ({fk.id}): {'READY' if fk.available else fk.reason}")
 """
         ),
-        _md("## 3. Provision Isolated Python 3.12 Worker Venvs (`uv`) & Stage Selected Models"),
+        _md("## 3. Select Model (Automatic Venv & SSD Staging)"),
         _code(
             """
 # @title
-STAGE_LTX25 = False  # @param {type:"boolean"}
-STAGE_HUNYUAN15 = True  # @param {type:"boolean"}
+ACTIVE_MODEL = "auto (on-demand in UI)"  # @param ["auto (on-demand in UI)", "hunyuan-1.5", "ltx-2.5", "both"]
 HUNYUAN_VARIANTS = "480p_t2v_distilled,480p_i2v_step_distilled,720p_sr_distilled"  # @param {type:"string"}
-INSTALL_LTX25_VENV = True  # @param {type:"boolean"}
-INSTALL_HUNYUAN15_VENV = True  # @param {type:"boolean"}
 
 import os
 import shutil
@@ -136,7 +134,7 @@ import subprocess
 from pathlib import Path
 from video.staging import stage_hunyuan15, stage_ltx25
 
-# Ensure uv and core server deps are installed
+# Ensure uv and lightweight server deps are installed
 if shutil.which("uv") is None:
     subprocess.run(["pip", "install", "-q", "uv"], check=True)
 
@@ -145,71 +143,77 @@ subprocess.run(
     check=True,
 )
 
-if INSTALL_HUNYUAN15_VENV:
-    hy_venv = NEXUS_VIDEO_VENVS_DIR / "py312-hunyuan15"
-    if not (hy_venv / "bin" / "python").is_file():
-        print("[VENV] Creating isolated Python 3.12 venv for HunyuanVideo-1.5...")
-        subprocess.run(["uv", "venv", "--python", "3.12", str(hy_venv)], check=True)
-        subprocess.run(
-            [
-                "uv",
-                "pip",
-                "install",
-                "--python",
-                str(hy_venv / "bin" / "python"),
-                "torch==2.6.0",
-                "torchvision",
-                "transformers==4.57.1",
-                "diffusers==0.35.0",
-                "accelerate",
-                "safetensors",
-                "numpy==1.26.4",
-                "Pillow",
-                "imageio[ffmpeg]",
-                "einops",
-                "sentencepiece",
-            ],
-            check=True,
-        )
-    os.environ["NEXUS_VIDEO_HUNYUAN15_PYTHON"] = str(hy_venv / "bin" / "python")
-    print(f"[VENV] HunyuanVideo-1.5 python -> {os.environ['NEXUS_VIDEO_HUNYUAN15_PYTHON']}")
+want_hunyuan = ACTIVE_MODEL in ("hunyuan-1.5", "both")
+want_ltx25 = ACTIVE_MODEL in ("ltx-2.5", "both")
 
-if INSTALL_LTX25_VENV:
-    ltx_venv = NEXUS_VIDEO_VENVS_DIR / "py312-ltx25"
-    if not (ltx_venv / "bin" / "python").is_file():
-        print("[VENV] Creating isolated Python 3.12 venv for LTX-2.5...")
-        subprocess.run(["uv", "venv", "--python", "3.12", str(ltx_venv)], check=True)
-        subprocess.run(
-            [
-                "uv",
-                "pip",
-                "install",
-                "--python",
-                str(ltx_venv / "bin" / "python"),
-                "torch>=2.6.0",
-                "torchvision",
-                "torchaudio",
-                "diffusers>=0.36.0",
-                "transformers>=4.57.0",
-                "accelerate",
-                "safetensors",
-                "Pillow",
-                "imageio[ffmpeg]",
-                "einops",
-            ],
-            check=True,
-        )
-    os.environ["NEXUS_VIDEO_LTX25_PYTHON"] = str(ltx_venv / "bin" / "python")
-    print(f"[VENV] LTX-2.5 python -> {os.environ['NEXUS_VIDEO_LTX25_PYTHON']}")
+free_gib = shutil.disk_usage("/content").free / (1024 ** 3)
+print(f"[AUTO] Mode: {ACTIVE_MODEL} | /content free SSD: {free_gib:.1f} GiB")
 
-if STAGE_HUNYUAN15:
-    variants = [v.strip() for v in HUNYUAN_VARIANTS.split(",") if v.strip()]
-    stage_hunyuan15(NEXUS_DRIVE_ROOT / "models", NEXUS_VIDEO_STAGE_DIR, variants=variants, on_status=print)
+if ACTIVE_MODEL == "auto (on-demand in UI)":
+    print("[AUTO] Skipping upfront staging. The Studio server will automatically provision the matching Python 3.12 venv and load the model you pick in the UI.")
+else:
+    if want_hunyuan and want_ltx25 and free_gib < 155.0:
+        print(f"[WARN] Only {free_gib:.1f} GiB free on /content; staging both models needs ~145 GiB. Consider selecting one model or 'auto (on-demand in UI)'.")
 
-if STAGE_LTX25:
-    stage_ltx25(NEXUS_DRIVE_ROOT / "models", NEXUS_VIDEO_STAGE_DIR, on_status=print)
+    if want_hunyuan:
+        hy_venv = NEXUS_VIDEO_VENVS_DIR / "py312-hunyuan15"
+        if not (hy_venv / "bin" / "python").is_file():
+            print("[VENV] Creating isolated Python 3.12 venv for HunyuanVideo-1.5...")
+            subprocess.run(["uv", "venv", "--python", "3.12", str(hy_venv)], check=True)
+            subprocess.run(
+                [
+                    "uv",
+                    "pip",
+                    "install",
+                    "--python",
+                    str(hy_venv / "bin" / "python"),
+                    "torch==2.6.0",
+                    "torchvision",
+                    "transformers==4.57.1",
+                    "diffusers==0.35.0",
+                    "accelerate",
+                    "safetensors",
+                    "numpy==1.26.4",
+                    "Pillow",
+                    "imageio[ffmpeg]",
+                    "einops",
+                    "sentencepiece",
+                ],
+                check=True,
+            )
+        os.environ["NEXUS_VIDEO_HUNYUAN15_PYTHON"] = str(hy_venv / "bin" / "python")
+        variants = [v.strip() for v in HUNYUAN_VARIANTS.split(",") if v.strip()]
+        stage_hunyuan15(NEXUS_DRIVE_ROOT / "models", NEXUS_VIDEO_STAGE_DIR, variants=variants, on_status=print)
 
-print("[READY] Worker environments and local staging complete.")
+    if want_ltx25:
+        ltx_venv = NEXUS_VIDEO_VENVS_DIR / "py312-ltx25"
+        if not (ltx_venv / "bin" / "python").is_file():
+            print("[VENV] Creating isolated Python 3.12 venv for LTX-2.5...")
+            subprocess.run(["uv", "venv", "--python", "3.12", str(ltx_venv)], check=True)
+            subprocess.run(
+                [
+                    "uv",
+                    "pip",
+                    "install",
+                    "--python",
+                    str(ltx_venv / "bin" / "python"),
+                    "torch>=2.6.0",
+                    "torchvision",
+                    "torchaudio",
+                    "diffusers>=0.36.0",
+                    "transformers>=4.57.0",
+                    "accelerate",
+                    "safetensors",
+                    "Pillow",
+                    "imageio[ffmpeg]",
+                    "einops",
+                ],
+                check=True,
+            )
+        os.environ["NEXUS_VIDEO_LTX25_PYTHON"] = str(ltx_venv / "bin" / "python")
+        stage_ltx25(NEXUS_DRIVE_ROOT / "models", NEXUS_VIDEO_STAGE_DIR, on_status=print)
+
+print("[READY] Automatic environment setup complete.")
 """
         ),
         _md("## 4. Build UI (if needed), Start Nexus Video Studio (port 7865) & Open Tunnel"),
